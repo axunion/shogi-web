@@ -2,6 +2,8 @@
 
 ## Testing
 
+- `pnpm check` (Biome + `tsc -b`) covers lint and typecheck; `pnpm test` (Vitest) the
+  unit tests.
 - `e2e/` (Playwright, `pnpm test:e2e`) holds only golden paths worth protecting against
   future regressions — add a spec when one is introduced or changed, not for every UI
   change you happen to verify by hand. Prefer a flow with real evidence it can break
