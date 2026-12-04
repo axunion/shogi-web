@@ -27,6 +27,7 @@ interface TitleScreenProps {
   settingsMenu: JSX.Element;
   onStart: (mode: GameMode, difficultyLevel: number) => void;
   onContinue: () => void;
+  onRetryEngine: () => void;
 }
 
 export function TitleScreen(props: TitleScreenProps) {
@@ -143,14 +144,27 @@ export function TitleScreen(props: TitleScreenProps) {
       </div>
 
       <div class={styles.actions}>
+        {/* After a failed launch the start slot retries the engine instead,
+            so an AI game can't start against an engine that isn't there. */}
         <button
           type="button"
           class={styles.startButton}
           disabled={engineNotReady()}
-          onClick={handleStartClick}
+          onClick={() =>
+            engineError() ? props.onRetryEngine() : handleStartClick()
+          }
         >
-          {engineNotReady() ? "エンジン起動中…" : "対局を始める"}
+          {engineError()
+            ? "再試行"
+            : engineNotReady()
+              ? "エンジン起動中…"
+              : "対局を始める"}
         </button>
+        <Show when={engineError()}>
+          <p class={styles.engineError}>
+            {`${ENGINE_LAUNCH_FAILED_MESSAGE}。`}
+          </p>
+        </Show>
         <Show when={canContinue()}>
           <button
             type="button"
@@ -160,11 +174,6 @@ export function TitleScreen(props: TitleScreenProps) {
             続きから
           </button>
         </Show>
-        {engineError() && (
-          <p class={styles.engineError}>
-            {`${ENGINE_LAUNCH_FAILED_MESSAGE}。ページを再読み込みするか、対面対局をお試しください。`}
-          </p>
-        )}
       </div>
 
       <ConfirmDialog

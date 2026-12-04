@@ -15,7 +15,10 @@ export class UsiEngine {
   // otherwise resolve with a stale move).
   private pendingStaleBestmoves = 0;
 
+  /** Starts a fresh worker; a failed one is terminated so launch can be retried. */
   launch(): Promise<void> {
+    this.worker?.terminate();
+    this.pendingStaleBestmoves = 0;
     return new Promise((resolve, reject) => {
       const worker = new Worker(
         new URL("./engine.worker.ts", import.meta.url),
@@ -24,14 +27,24 @@ export class UsiEngine {
       this.worker = worker;
 
       let usiokReceived = false;
+      let launched = false;
+
+      // Only a launch still in progress is torn down; errors after readyok
+      // leave the running worker alone.
+      const fail = (error: Error) => {
+        if (launched) return;
+        clearTimeout(timeout);
+        worker.terminate();
+        if (this.worker === worker) this.worker = null;
+        reject(error);
+      };
 
       const timeout = setTimeout(() => {
-        reject(new Error("Engine launch timed out"));
+        fail(new Error("Engine launch timed out"));
       }, LAUNCH_TIMEOUT_MS);
 
       worker.onerror = (event: ErrorEvent) => {
-        clearTimeout(timeout);
-        reject(new Error(event.message));
+        fail(new Error(event.message));
       };
 
       worker.onmessage = (event: MessageEvent<WorkerToMainMessage>) => {
@@ -41,8 +54,7 @@ export class UsiEngine {
           return;
         }
         if (message.type === "error") {
-          clearTimeout(timeout);
-          reject(new Error(message.message));
+          fail(new Error(message.message));
           return;
         }
 
@@ -60,6 +72,7 @@ export class UsiEngine {
           usiokReceived = true;
           this.send("isready");
         } else if (usiokReceived && message.line === "readyok") {
+          launched = true;
           clearTimeout(timeout);
           resolve();
         }
@@ -115,7 +128,7 @@ export class UsiEngine {
       const listener = (line: string) => {
         if (!line.startsWith("bestmove")) return;
         cleanup();
-        const [, move] = line.split(" ");
+        const [, move = ""] = line.split(" ");
         resolve(move);
       };
 

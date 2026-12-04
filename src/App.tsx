@@ -37,6 +37,7 @@ function App() {
     confirmPromotion,
     cancelPromotion,
     startEngine,
+    retryEngine,
     checkedKingSquare,
     newGame,
     resign,
@@ -183,6 +184,7 @@ function App() {
           settingsMenu={settingsMenu()}
           onStart={handleStart}
           onContinue={handleContinue}
+          onRetryEngine={() => void retryEngine()}
         />
       </Show>
       <Show when={screen() === "game"}>

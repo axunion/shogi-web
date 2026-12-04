@@ -237,6 +237,147 @@ describe("resuming before the engine is ready", () => {
   });
 });
 
+// Fails the first launch and succeeds on every later one.
+function failOnceLaunch() {
+  let calls = 0;
+  return () => {
+    calls++;
+    return calls === 1 ? Promise.reject(new Error("boom")) : Promise.resolve();
+  };
+}
+
+describe("retrying a failed engine launch", () => {
+  it("makes the engine ready when the retry succeeds", async () => {
+    const store = await loadStore({
+      settings: { mode: "engine" },
+      launch: failOnceLaunch(),
+    });
+    await store.startEngine();
+    expect(store.state.engine).toBe("failed");
+
+    await store.retryEngine();
+
+    expect(store.state.engine).toBe("ready");
+  });
+
+  it("lets a resumed engine game blocked by the failure go on after a retry", async () => {
+    const store = await loadStore({
+      settings: { mode: "engine" },
+      usiMoves: ["7g7f", "3c3d"],
+      launch: failOnceLaunch(),
+    });
+    await store.startEngine();
+    expect(store.state.status).toBe("error");
+
+    await store.retryEngine();
+
+    expect(store.state.status).toBe("playerTurn");
+    expect(store.state.errorMessage).toBeNull();
+  });
+
+  it("blocks a new engine game until the engine is relaunched", async () => {
+    const store = await loadStore({
+      settings: { mode: "engine" },
+      launch: failOnceLaunch(),
+    });
+    await store.startEngine();
+
+    store.newGame();
+    expect(store.state.status).toBe("error");
+    expect(store.state.errorMessage).toBe("エンジンを起動できませんでした");
+
+    await store.retryEngine();
+    expect(store.state.status).toBe("playerTurn");
+  });
+
+  it("keeps a blocked engine game blocked after an undo", async () => {
+    const store = await loadStore({
+      settings: { mode: "engine" },
+      usiMoves: ["7g7f", "3c3d", "2g2f", "4a3b"],
+      launch: () => Promise.reject(new Error("boom")),
+    });
+    await store.startEngine();
+
+    store.undo();
+
+    expect(store.state.records).toHaveLength(2);
+    expect(store.state.status).toBe("error");
+    expect(store.state.errorMessage).toBe("エンジンを起動できませんでした");
+  });
+
+  it("leaves face-to-face games playable after a failed launch", async () => {
+    const store = await loadStore({
+      settings: { mode: "human" },
+      launch: () => Promise.reject(new Error("boom")),
+    });
+    await store.startEngine();
+
+    store.newGame();
+
+    expect(store.state.status).toBe("playerTurn");
+  });
+
+  it("stays failed when the retry fails too", async () => {
+    const store = await loadStore({
+      settings: { mode: "engine" },
+      launch: () => Promise.reject(new Error("boom")),
+    });
+    await store.startEngine();
+
+    await store.retryEngine();
+
+    expect(store.state.engine).toBe("failed");
+  });
+});
+
+describe("engine replies", () => {
+  async function engineGameAnswering(token: string) {
+    const store = await loadStore({
+      settings: { mode: "engine" },
+      launch: () => Promise.resolve(),
+      search: () => Promise.resolve(token),
+    });
+    await store.startEngine();
+    store.newGame();
+    store.selectSquare({ file: 7, rank: 7 });
+    store.selectSquare({ file: 7, rank: 6 });
+    await vi.waitFor(() => expect(store.state.status).not.toBe("thinking"));
+    return store;
+  }
+
+  it("applies a legal reply", async () => {
+    const store = await engineGameAnswering("3c3d");
+
+    expect(store.usiMoves()).toEqual(["7g7f", "3c3d"]);
+    expect(store.state.status).toBe("playerTurn");
+  });
+
+  it("rejects an illegal reply instead of playing it", async () => {
+    // 5a5c jumps the king two squares.
+    const store = await engineGameAnswering("5a5c");
+
+    expect(store.usiMoves()).toEqual(["7g7f"]);
+    expect(store.state.status).toBe("error");
+    expect(store.state.errorMessage).toBe("エンジンが不正な手を返しました");
+  });
+
+  it("rejects a legal move with trailing characters instead of saving it", async () => {
+    const store = await engineGameAnswering("3c3dx");
+
+    expect(store.usiMoves()).toEqual(["7g7f"]);
+    expect(store.state.status).toBe("error");
+    expect(store.state.errorMessage).toBe("エンジンが不正な手を返しました");
+  });
+
+  it("rejects a reply that is not a move at all", async () => {
+    const store = await engineGameAnswering("zzzz");
+
+    expect(store.usiMoves()).toEqual(["7g7f"]);
+    expect(store.state.status).toBe("error");
+    expect(store.state.errorMessage).toBe("エンジンが不正な手を返しました");
+  });
+});
+
 const PERPETUAL_CHECK_PREFIX =
   "1i1h 8b3b 6i5h 7a7b 3i4h 5c5d 5g5f 6c6d 7g7f 7b6c 6g6f 4a4b 5i6h 6d6e 5f5e 4b5b 7f7e 9c9d 4h5g 6c6d 5g4h 5b6c 4h5g 7c7d 4g4f 6a7a 4f4e 5a4b 6f6e 6d7e 4i3i P*6g 6h5i 6g6h 3i3h 6c6d 7i6h 6d6e P*7g 7e6f P*6d 6f5g+ 1g1f 7a8b 5e5d S*8e 2i1g 5g5h 5i5h G*5g 6h5g 9a9c 5h4g 6e5f 4g5h 5f5g 5h4i S*4h 3h4h 7d7e S*9b P*5h G*5c 4b4a S*5b 3b5b 9b8a+ 8b7c N*4d 5g4h 2h4h S*3h 4i5h G*4g 4h4g 3h4i 5h6h 4i5h+ 6h7h 5h6h 7h6h 5b5c S*9e G*8b 9i9h 8e9f G*1e 1c1d 9e9d 2b1c G*2d 1c2d 1e2d G*3b B*5i 7e7f 2d3d 2a1c 1g2e 3b4b 1h1g 7f7g+ 8i7g P*6g 4g6g 9f9g 6h6i P*6b 8h7i 7c7b 1f1e 1a1b 6i7h 9g8h+ 7h6h 7b7c 7i8h 6b6c 9d8e 8b9b P*9e 1d1e S*2b P*5h 4d3b+ 3a3b 2b3a+ 4a5b 8e8d N*7b 5d5c+ 5b5a 8h7i 5h5i+ R*6b 5i6i 6h7h 6i7i 7h8h B*9g 9h9g 7c8d".split(
     " ",

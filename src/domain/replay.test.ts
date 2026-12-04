@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyMove, createInitialPosition } from "./position";
-import { replayUsiMoves } from "./replay";
+import { parseLegalUsiMove, replayUsiMoves } from "./replay";
 import { positionToSfen, usiToMove } from "./sfen";
 
 describe("replayUsiMoves", () => {
@@ -46,5 +46,38 @@ describe("replayUsiMoves", () => {
     expect(positionToSfen(result.position)).toBe(
       positionToSfen(createInitialPosition()),
     );
+  });
+});
+
+describe("parseLegalUsiMove", () => {
+  it("returns the move when it is legal in the position", () => {
+    expect(parseLegalUsiMove(createInitialPosition(), "7g7f")).toEqual({
+      kind: "move",
+      from: { file: 7, rank: 7 },
+      to: { file: 7, rank: 6 },
+      promote: false,
+    });
+  });
+
+  it("returns null for a move the position doesn't allow", () => {
+    expect(parseLegalUsiMove(createInitialPosition(), "5a5c")).toBeNull();
+  });
+
+  it("returns null for a promotion outside the promotion zone", () => {
+    expect(parseLegalUsiMove(createInitialPosition(), "7g7f+")).toBeNull();
+  });
+
+  it("returns null for a drop of a piece not in hand", () => {
+    expect(parseLegalUsiMove(createInitialPosition(), "P*5e")).toBeNull();
+  });
+
+  it("returns null when a legal move carries trailing characters", () => {
+    expect(parseLegalUsiMove(createInitialPosition(), "7g7fx")).toBeNull();
+    expect(parseLegalUsiMove(createInitialPosition(), "7g7f-")).toBeNull();
+  });
+
+  it("returns null for a garbled token", () => {
+    expect(parseLegalUsiMove(createInitialPosition(), "zzzz")).toBeNull();
+    expect(parseLegalUsiMove(createInitialPosition(), "")).toBeNull();
   });
 });

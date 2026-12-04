@@ -6,6 +6,7 @@ import { UsiEngine } from "./usiEngine";
 class MockWorker {
   onmessage: ((event: MessageEvent<WorkerToMainMessage>) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
+  readonly terminate = vi.fn();
   readonly postMessage = vi.fn((message: MainToWorkerMessage) => {
     if (message.type === "init") {
       this.emit({ type: "ready" });
@@ -22,6 +23,13 @@ class MockWorker {
 }
 
 let lastWorker: MockWorker | null = null;
+
+// A worker whose engine script fails to load.
+class FailingWorker extends MockWorker {
+  readonly postMessage = vi.fn((message: MainToWorkerMessage) => {
+    if (message.type === "init") this.emit({ type: "error", message: "boom" });
+  });
+}
 
 beforeEach(() => {
   lastWorker = null;
@@ -58,5 +66,100 @@ describe("UsiEngine.configure", () => {
       type: "send",
       line: "setoption name NodesLimit value 8000",
     });
+  });
+});
+
+describe("UsiEngine.launch", () => {
+  it("terminates the worker of a failed launch", async () => {
+    vi.stubGlobal(
+      "Worker",
+      vi.fn(function FailingWorkerConstructor() {
+        lastWorker = new FailingWorker();
+        return lastWorker;
+      }),
+    );
+    const engine = new UsiEngine();
+
+    await expect(engine.launch()).rejects.toThrow("boom");
+
+    expect(lastWorker?.terminate).toHaveBeenCalled();
+  });
+
+  it("starts a fresh worker when launched again after a failure", async () => {
+    const workers: MockWorker[] = [];
+    vi.stubGlobal(
+      "Worker",
+      vi.fn(function MixedWorkerConstructor() {
+        const worker =
+          workers.length === 0 ? new FailingWorker() : new MockWorker();
+        workers.push(worker);
+        return worker;
+      }),
+    );
+    const engine = new UsiEngine();
+    await expect(engine.launch()).rejects.toThrow();
+
+    await engine.launch();
+    engine.newGame();
+
+    expect(workers).toHaveLength(2);
+    expect(workers[1].postMessage).toHaveBeenCalledWith({
+      type: "send",
+      line: "usinewgame",
+    });
+    expect(workers[0].postMessage).not.toHaveBeenCalledWith({
+      type: "send",
+      line: "usinewgame",
+    });
+  });
+});
+
+describe("UsiEngine relaunch", () => {
+  it("lets the new worker's first bestmove answer a search, even after an aborted one", async () => {
+    const engine = new UsiEngine();
+    await engine.launch();
+    const controller = new AbortController();
+    const aborted = engine.search("position startpos", 100, controller.signal);
+    controller.abort();
+    await expect(aborted).rejects.toThrow("Search aborted");
+
+    // The old worker's stale bestmove never arrives: it is replaced.
+    await engine.launch();
+    let answer: string | null = null;
+    void engine.search("position startpos", 100).then((move) => {
+      answer = move;
+    });
+    lastWorker?.emit({ type: "line", line: "bestmove 7g7f" });
+    await Promise.resolve();
+
+    expect(answer).toBe("7g7f");
+  });
+
+  it("keeps a launched worker when it later reports an error", async () => {
+    const engine = new UsiEngine();
+    await engine.launch();
+    const worker = lastWorker;
+    if (!worker) throw new Error("worker was not created");
+
+    worker.emit({ type: "error", message: "late" });
+    engine.newGame();
+
+    expect(worker.terminate).not.toHaveBeenCalled();
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      type: "send",
+      line: "usinewgame",
+    });
+  });
+});
+
+describe("UsiEngine.search", () => {
+  it("answers an empty move for a bestmove line without one", async () => {
+    const engine = new UsiEngine();
+    await engine.launch();
+    const answer = engine.search("position startpos", 100);
+
+    lastWorker?.emit({ type: "line", line: "bestmove" });
+
+    await expect(answer).resolves.toBe("");
   });
 });

@@ -47,7 +47,10 @@ The status shows whose turn it is, check, errors, and the latest move
 A centred column (emblem, mode, difficulty, start); short landscape phones put
 the emblem in its own column beside the rest so nothing scrolls. A saved game in
 progress gets a visible 続きから button instead of being reachable only through
-the dialog that 対局を始める opens.
+the dialog that 対局を始める opens. When the engine fails to launch in AI mode,
+再試行 takes the start button's place, with a one-line error under it, so an AI
+game can't start against an engine that won't answer; face-to-face mode keeps
+対局を始める.
 
 ## Out of scope
 
