@@ -11,6 +11,7 @@ import {
   createInitialPosition,
   isInCheck,
 } from "../domain/position";
+import { repetitionOutcome } from "../domain/repetition";
 import { moveToUsi, squareIndex, usiToMove } from "../domain/sfen";
 import type {
   Move,
@@ -53,6 +54,11 @@ export type GameStatus =
   | "whiteMated" // human mode: white is checkmated
   | "blackResigned" // human mode: black resigned
   | "whiteResigned" // human mode: white resigned
+  | "repetitionDraw" // sennichite: the same position occurred four times
+  | "playerPerpetualCheck" // player loses: sennichite by perpetual check
+  | "enginePerpetualCheck" // player wins: the engine gave perpetual check
+  | "blackPerpetualCheck" // human mode: black gave perpetual check and loses
+  | "whitePerpetualCheck" // human mode: white gave perpetual check and loses
   | "error";
 
 const RESIGNED_STATUS: Record<ResignedBy, GameStatus> = {
@@ -73,7 +79,12 @@ export function isGameOver(status: GameStatus): boolean {
     status === "blackMated" ||
     status === "whiteMated" ||
     status === "blackResigned" ||
-    status === "whiteResigned"
+    status === "whiteResigned" ||
+    status === "repetitionDraw" ||
+    status === "playerPerpetualCheck" ||
+    status === "enginePerpetualCheck" ||
+    status === "blackPerpetualCheck" ||
+    status === "whitePerpetualCheck"
   );
 }
 
@@ -119,17 +130,40 @@ function matedStatus(position: Position, mode: GameMode): GameStatus {
   return position.sideToMove === "black" ? "playerMated" : "engineMated";
 }
 
-// A resumed game may already be over (resigned or mated). An ongoing engine
-// game waits in "loading" until startEngine's boot finishes; an ongoing human
-// game is playable straight away.
+/** How the game ended with `position` on the board, or null if play goes on. */
+function finishedStatus(
+  position: Position,
+  records: MoveRecord[],
+  mode: GameMode,
+): GameStatus | null {
+  if (!hasAnyLegalMoves(position)) return matedStatus(position, mode);
+  const repetition = repetitionOutcome(records, position);
+  if (!repetition) return null;
+  if (repetition.kind === "draw") return "repetitionDraw";
+  if (mode === "human") {
+    return repetition.loser === "black"
+      ? "blackPerpetualCheck"
+      : "whitePerpetualCheck";
+  }
+  return repetition.loser === "black"
+    ? "playerPerpetualCheck"
+    : "enginePerpetualCheck";
+}
+
+// A resumed game may already be over (resigned, mated, or repeated). An
+// ongoing engine game waits in "loading" until startEngine's boot finishes;
+// an ongoing human game is playable straight away.
 function resumedGameStatus(
   position: Position,
+  records: MoveRecord[],
   mode: GameMode,
   resignedBy: ResignedBy | undefined,
 ): GameStatus {
   if (resignedBy) return RESIGNED_STATUS[resignedBy];
-  if (!hasAnyLegalMoves(position)) return matedStatus(position, mode);
-  return mode === "engine" ? "loading" : "playerTurn";
+  return (
+    finishedStatus(position, records, mode) ??
+    (mode === "engine" ? "loading" : "playerTurn")
+  );
 }
 
 function createGameStore() {
@@ -156,6 +190,7 @@ function createGameStore() {
   const initialStatus: GameStatus = hasReplayedGame
     ? resumedGameStatus(
         initial.position,
+        initial.records,
         initial.settings.mode,
         savedGame?.resigned,
       )
@@ -248,7 +283,9 @@ function createGameStore() {
         position,
         records,
         lastMove: lastMoveOf(move),
-        status: hasAnyLegalMoves(position) ? "playerTurn" : "playerMated",
+        status:
+          finishedStatus(position, records, state.settings.mode) ??
+          "playerTurn",
       });
       saveGame(records.map((r) => r.usi));
     } catch (error) {
@@ -268,7 +305,8 @@ function createGameStore() {
     const records = [...state.records, record];
     saveGame(records.map((r) => r.usi));
 
-    if (!hasAnyLegalMoves(position)) {
+    const finished = finishedStatus(position, records, state.settings.mode);
+    if (finished) {
       setState({
         position,
         records,
@@ -276,7 +314,7 @@ function createGameStore() {
         selection: null,
         legalTargets: [],
         pendingPromotion: null,
-        status: matedStatus(position, state.settings.mode),
+        status: finished,
       });
       return;
     }
