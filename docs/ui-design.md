@@ -2,7 +2,7 @@
 
 The target is a standard web-app structure (header, content, action bar) with the
 polish of a console/consumer game. This file is the source of truth for layout and
-interaction decisions; `inspector` runs and reviews judge the UI against it.
+interaction decisions; UI changes are judged against it.
 
 ## Principles
 
