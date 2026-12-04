@@ -25,6 +25,16 @@ describe("replayUsiMoves", () => {
     expect(replayUsiMoves(["7g7f", "5e5d"])).toBeNull();
   });
 
+  it("returns null when the game contains a pawn-drop mate", () => {
+    // Found by random play: after these moves P*8f mates the white king on 8五.
+    const moves =
+      "3i4h 6a6b 6i6h 4c4d 2h3h 7c7d 8g8f 3a4b 9i9h 7d7e 8f8e 5c5d 4i5h 1c1d 5i4i 8a7c 7g7f 4a5b 4i3i 5d5e 6h7g 7c8e 4h5i 8e9g 7i7h 6b7b 3g3f 8b8a 8h9g 5a6b 4g4f 7b8b N*7d 6b7b 7d6b+ 7b7c 6b6c 7c7d 6c7c 7d6d 7c6c 6d7d 3i2h 4b4c 6c6d 7d8d 9g7e 8d8e".split(
+        " ",
+      );
+    expect(replayUsiMoves(moves)).not.toBeNull();
+    expect(replayUsiMoves([...moves, "P*8f"])).toBeNull();
+  });
+
   it("returns null for a garbled USI token", () => {
     expect(replayUsiMoves(["zzzz"])).toBeNull();
   });
