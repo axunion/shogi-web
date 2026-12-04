@@ -42,6 +42,7 @@ export type EngineState = "booting" | "ready" | "failed";
 
 export const ENGINE_LAUNCH_FAILED_MESSAGE = "エンジンを起動できませんでした";
 const ILLEGAL_ENGINE_MOVE_MESSAGE = "エンジンが不正な手を返しました";
+const ENGINE_SEARCH_FAILED_MESSAGE = "エンジンが応答しませんでした";
 
 export type GameStatus =
   | "loading" // a resumed engine game waiting for the engine to boot
@@ -302,9 +303,12 @@ function createGameStore() {
     } catch (error) {
       if (pendingSearch === controller) pendingSearch = null;
       if (generation !== startGeneration) return;
+      // Like a launch failure, the cause goes to the console and the player
+      // sees a fixed Japanese message.
+      console.error("Engine search failed:", error);
       setState({
         status: "error",
-        errorMessage: error instanceof Error ? error.message : String(error),
+        errorMessage: ENGINE_SEARCH_FAILED_MESSAGE,
       });
     }
   }

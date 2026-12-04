@@ -330,6 +330,27 @@ describe("retrying a failed engine launch", () => {
   });
 });
 
+describe("engine search failures", () => {
+  it("shows a fixed Japanese message and logs the cause", async () => {
+    const store = await loadStore({
+      settings: { mode: "engine" },
+      launch: () => Promise.resolve(),
+      search: () => Promise.reject(new Error("Engine search timed out")),
+    });
+    await store.startEngine();
+    store.newGame();
+    store.selectSquare({ file: 7, rank: 7 });
+    store.selectSquare({ file: 7, rank: 6 });
+    await vi.waitFor(() => expect(store.state.status).toBe("error"));
+
+    expect(store.state.errorMessage).toBe("エンジンが応答しませんでした");
+    expect(console.error).toHaveBeenCalledWith(
+      "Engine search failed:",
+      expect.objectContaining({ message: "Engine search timed out" }),
+    );
+  });
+});
+
 describe("engine replies", () => {
   async function engineGameAnswering(token: string) {
     const store = await loadStore({
