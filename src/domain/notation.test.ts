@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { formatMove } from "./notation";
-import { parseSfen } from "./sfen";
+import { parseSfen, usiToMove } from "./sfen";
 import type { Move } from "./types";
+
+function notation(sfen: string, usi: string, previousUsi?: string): string {
+  return formatMove(
+    parseSfen(sfen),
+    usiToMove(usi),
+    previousUsi ? usiToMove(previousUsi) : null,
+  );
+}
 
 describe("formatMove", () => {
   it("formats a plain pawn move for black", () => {
@@ -98,5 +106,128 @@ describe("formatMove", () => {
       promote: false,
     };
     expect(formatMove(position, move)).toBe("△5二玉");
+  });
+});
+
+describe("recapture (同)", () => {
+  it("writes 同 instead of the square when moving to the previous move's destination", () => {
+    // After 7g7f 3c3d 8h2b+, the silver on 3一 takes back on 2二.
+    const sfen =
+      "lnsgkgsnl/1r5+B1/pppppp1pp/6p2/9/2P6/PP1PPPPPP/7R1/LNSGKGSNL w B 1";
+    expect(notation(sfen, "3a2b", "8h2b+")).toBe("△同銀");
+  });
+
+  it("keeps the square when the previous move went elsewhere", () => {
+    const sfen =
+      "lnsgkgsnl/1r5+B1/pppppp1pp/6p2/9/2P6/PP1PPPPPP/7R1/LNSGKGSNL w B 1";
+    expect(notation(sfen, "3a2b", "7g7f")).toBe("△2二銀");
+  });
+
+  it("keeps the direction modifier after 同", () => {
+    // White has just dropped a pawn on 5八; both golds can take it.
+    expect(notation("4k4/9/9/9/9/9/9/4p4/3GKG3 b - 1", "6i5h", "P*5h")).toBe(
+      "▲同金左",
+    );
+  });
+});
+
+describe("telling apart pieces of the same kind (JSA rules)", () => {
+  it("marks golds by side with 左 and 右", () => {
+    const sfen = "4k4/9/9/9/9/9/9/9/3GKG3 b - 1";
+    expect(notation(sfen, "6i5h")).toBe("▲5八金左");
+    expect(notation(sfen, "4i5h")).toBe("▲5八金右");
+  });
+
+  it("marks a gold moving straight up with 直", () => {
+    const sfen = "4k4/9/9/9/9/9/9/9/3GG2K1 b - 1";
+    expect(notation(sfen, "5i5h")).toBe("▲5八金直");
+    expect(notation(sfen, "6i5h")).toBe("▲5八金左");
+  });
+
+  it("marks golds by movement with 上, 引 and 寄", () => {
+    const upOrBack = "k8/9/5G3/9/4G4/9/9/9/8K b - 1";
+    expect(notation(upOrBack, "5e4d")).toBe("▲4四金上");
+    expect(notation(upOrBack, "4c4d")).toBe("▲4四金引");
+
+    const sideways = "k8/9/9/6G2/4G4/9/9/9/8K b - 1";
+    expect(notation(sideways, "3d4d")).toBe("▲4四金寄");
+    expect(notation(sideways, "5e4d")).toBe("▲4四金上");
+  });
+
+  it("marks silvers by movement, before 不成", () => {
+    const sfen = "k8/9/6S2/9/4S4/9/9/9/8K b - 1";
+    expect(notation(sfen, "5e4d")).toBe("▲4四銀上");
+    expect(notation(sfen, "3c4d")).toBe("▲4四銀引不成");
+  });
+
+  it("marks a silver moving straight up with 直", () => {
+    const sfen = "k8/9/9/9/4SS3/9/9/9/8K b - 1";
+    expect(notation(sfen, "4e4d")).toBe("▲4四銀直");
+    expect(notation(sfen, "5e4d")).toBe("▲4四銀左");
+  });
+
+  it("marks dragons with 左 and 右 when they move the same way", () => {
+    const sfen = "4k4/+R7+R/9/9/9/9/9/9/K8 b - 1";
+    expect(notation(sfen, "9b5b")).toBe("▲5二竜左");
+    expect(notation(sfen, "1b5b")).toBe("▲5二竜右");
+  });
+
+  it("marks dragons by movement when that tells them apart", () => {
+    const sfen = "4k4/+R8/9/9/9/9/9/9/4+R3K b - 1";
+    expect(notation(sfen, "5i5b")).toBe("▲5二竜上");
+    expect(notation(sfen, "9b5b")).toBe("▲5二竜寄");
+  });
+
+  it("never marks a dragon 直, using 左 or 右 instead", () => {
+    const sfen = "k8/9/9/9/9/5+R3/9/9/4+R3K b - 1";
+    expect(notation(sfen, "5i5e")).toBe("▲5五竜左");
+    expect(notation(sfen, "4f5e")).toBe("▲5五竜右");
+  });
+
+  it("marks horses with 左 and 右", () => {
+    const sfen = "+B7+B/9/9/9/9/9/9/9/4K3k b - 1";
+    expect(notation(sfen, "1a5e")).toBe("▲5五馬右");
+    expect(notation(sfen, "9a5e")).toBe("▲5五馬左");
+  });
+
+  it("takes left and right from white's own point of view", () => {
+    const sfen = "3g1g3/9/9/9/9/9/9/9/K7k w - 1";
+    expect(notation(sfen, "4a5b")).toBe("△5二金左");
+    expect(notation(sfen, "6a5b")).toBe("△5二金右");
+  });
+
+  it("marks white golds by movement from white's point of view", () => {
+    const upOrBack = "k8/9/9/9/4g4/9/3g5/9/8K w - 1";
+    expect(notation(upOrBack, "5e6f")).toBe("△6六金上");
+    expect(notation(upOrBack, "6g6f")).toBe("△6六金引");
+
+    const sideways = "k8/9/9/9/4g4/2g6/9/9/8K w - 1";
+    expect(notation(sideways, "7f6f")).toBe("△6六金寄");
+  });
+
+  it("marks a white gold moving straight toward black with 直", () => {
+    const sfen = "1k2gg3/9/9/9/9/9/9/9/4K4 w - 1";
+    expect(notation(sfen, "5a5b")).toBe("△5二金直");
+    expect(notation(sfen, "4a5b")).toBe("△5二金左");
+  });
+
+  it("marks white dragons from white's point of view", () => {
+    const byMovement = "k3+r4/9/9/9/9/9/9/8+r/4K4 w - 1";
+    expect(notation(byMovement, "5a5h")).toBe("△5八竜上");
+    expect(notation(byMovement, "1h5h")).toBe("△5八竜寄");
+
+    const bySide = "k3+r4/9/9/3+r5/9/9/9/9/8K w - 1";
+    expect(notation(bySide, "5a5e")).toBe("△5五竜左");
+    expect(notation(bySide, "6d5e")).toBe("△5五竜右");
+  });
+
+  it("adds nothing when only one piece of the kind can reach the square", () => {
+    // The other gold is a promoted silver, a different kind.
+    expect(notation("4k4/9/9/9/9/9/9/9/3+SKG3 b - 1", "4i5h")).toBe("▲5八金");
+  });
+
+  it("ignores a piece of the kind that is pinned and so cannot move there", () => {
+    // The gold on 4九 is pinned to the king by the rook on 1九.
+    expect(notation("4k4/9/9/9/9/9/9/9/3GKG2r b - 1", "6i5h")).toBe("▲5八金");
   });
 });

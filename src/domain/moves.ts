@@ -19,7 +19,7 @@ function pieceAt(board: Board, square: Square): Piece | null {
   return board[squareIndex(square.file, square.rank)];
 }
 
-function squareFromIndex(index: number): Square {
+export function squareFromIndex(index: number): Square {
   return {
     file: BOARD_SIZE - (index % BOARD_SIZE),
     rank: Math.floor(index / BOARD_SIZE) + 1,

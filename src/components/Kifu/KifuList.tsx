@@ -29,7 +29,13 @@ export function KifuList(props: KifuListProps) {
               }}
             >
               <span class={styles.number}>{index() + 1}</span>
-              <span>{formatMove(record.positionBefore, record.move)}</span>
+              <span>
+                {formatMove(
+                  record.positionBefore,
+                  record.move,
+                  props.records[index() - 1]?.move,
+                )}
+              </span>
             </li>
           )}
         </For>

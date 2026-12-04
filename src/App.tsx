@@ -105,9 +105,10 @@ function App() {
   }
 
   const lastMoveText = () => {
-    const record = state.records[state.records.length - 1];
+    const count = state.records.length;
+    const record = state.records[count - 1];
     return record
-      ? `${state.records.length}手目 ${formatMove(record.positionBefore, record.move)}`
+      ? `${count}手目 ${formatMove(record.positionBefore, record.move, state.records[count - 2]?.move)}`
       : null;
   };
 
