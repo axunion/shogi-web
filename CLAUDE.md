@@ -37,7 +37,8 @@ Two kinds of checking stay separate here:
   screen, face-to-face controls, landscape-phone board/stand fit, game and screen
   restore after reload
 - Enforced by: lefthook — pre-commit runs Biome with autofix on staged files; pre-push
-  runs `pnpm check` and `pnpm test`. No CI; E2E is not enforced.
+  runs `pnpm check` and `pnpm test`. CI (`.github/workflows/ci.yml`, on pushes to
+  main and pull requests) runs `pnpm check`, `pnpm test`, and `pnpm test:e2e`.
 - Tests live in `src/**/*.test.ts` next to the module they cover, and `e2e/*.spec.ts`;
   new tests follow the neighbouring files.
 - Risk areas: `src/domain/` — shogi rules, SFEN and notation; a subtle bug allows
