@@ -42,10 +42,16 @@ export function TitleScreen(props: TitleScreenProps) {
   const engineError = () =>
     selectedMode() === "engine" && props.engine === "failed";
 
-  const canContinue = () => props.hasResumableGame && !isGameOver(props.status);
+  const gameInProgress = () =>
+    props.hasResumableGame && !isGameOver(props.status);
+  // A game the launch failure blocks could only show the error, so it waits
+  // for 再試行 instead; it's still in progress, so starting anew still asks.
+  const canContinue = () =>
+    gameInProgress() &&
+    !(props.engine === "failed" && props.status === "error");
 
   function handleStartClick() {
-    if (canContinue()) {
+    if (gameInProgress()) {
       setResumeChoiceOpen(true);
       return;
     }

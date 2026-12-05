@@ -50,7 +50,8 @@ progress gets a visible 続きから button instead of being reachable only thro
 the dialog that 対局を始める opens. When the engine fails to launch in AI mode,
 再試行 takes the start button's place, with a one-line error under it, so an AI
 game can't start against an engine that won't answer; face-to-face mode keeps
-対局を始める.
+対局を始める. 続きから stays hidden while the failure blocks a saved AI
+game.
 
 ## Out of scope
 

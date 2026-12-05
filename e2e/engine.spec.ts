@@ -110,6 +110,62 @@ test("blocks AI games after a failed launch until a retry succeeds", async ({
   });
 });
 
+// A saved AI game the failure blocks can only show the error, so the title
+// offers 再試行 alone while it is blocked.
+test("hides 続きから while a launch failure blocks the saved AI game", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "shogi-web:settings",
+      JSON.stringify({ mode: "engine" }),
+    );
+    localStorage.setItem(
+      "shogi-web:game",
+      JSON.stringify({
+        version: 1,
+        usiMoves: ["7g7f", "3c3d"],
+        savedAt: new Date().toISOString(),
+      }),
+    );
+    localStorage.setItem("shogi-web:screen", "title");
+  });
+  let attempts = 0;
+  await page.route("**/engine/yaneuraou.k-p.js", (route) => {
+    attempts++;
+    return attempts === 1 ? route.abort() : route.continue();
+  });
+
+  await page.goto("/");
+
+  await expect(page.getByText(ENGINE_ERROR)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "続きから" }),
+  ).not.toBeVisible();
+
+  // The blocked game is still in progress, so a face-to-face start asks first.
+  await page.getByRole("button", { name: "対面対局" }).click();
+  await page.getByRole("button", { name: "対局を始める" }).click();
+  await expect(page.getByText("対局が進行中です")).toBeVisible();
+  // Escape resumes the saved game, which shows the failure; back to the title.
+  await page.keyboard.press("Escape");
+  await expect(page.getByText(ENGINE_ERROR)).toBeVisible();
+  await page.getByRole("button", { name: "タイトルへ", exact: true }).click();
+  await page
+    .getByRole("button", { name: "タイトルへ戻る", exact: true })
+    .click();
+  await page.getByRole("button", { name: "AI対戦" }).click();
+
+  await page.getByRole("button", { name: "再試行" }).click();
+
+  const resume = page.getByRole("button", { name: "続きから" });
+  await expect(resume).toBeVisible({ timeout: 30_000 });
+  await resume.click();
+  await expect(page.getByText("あなたの番です")).toBeVisible({
+    timeout: 30_000,
+  });
+});
+
 test("keeps face-to-face games available after a failed launch", async ({
   page,
 }) => {
