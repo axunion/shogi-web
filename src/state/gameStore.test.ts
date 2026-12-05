@@ -9,6 +9,9 @@ interface LoadOptions {
   launch?: () => Promise<void>;
   // Defaults to a search that never answers.
   search?: () => Promise<string>;
+  // Receives the function that makes the running engine crash, the way
+  // UsiEngine reports it.
+  captureCrash?: (crash: (error: Error) => void) => void;
 }
 
 // gameStore is a module-level singleton that reads localStorage on import, so
@@ -37,6 +40,10 @@ async function loadStore(options: LoadOptions = {}) {
   vi.resetModules();
   vi.doMock("../engine/usiEngine", () => ({
     UsiEngine: class {
+      constructor(engineOptions?: { onCrash?: (error: Error) => void }) {
+        if (engineOptions?.onCrash)
+          options.captureCrash?.(engineOptions.onCrash);
+      }
       launch = launch;
       configure() {}
       newGame() {}
@@ -348,6 +355,126 @@ describe("engine search failures", () => {
       "Engine search failed:",
       expect.objectContaining({ message: "Engine search timed out" }),
     );
+  });
+});
+
+describe("engine crash after launch", () => {
+  it("blocks the engine game on the player's turn until a retry", async () => {
+    let crashEngine: (error: Error) => void = () => {};
+    const store = await loadStore({
+      captureCrash: (crash) => {
+        crashEngine = crash;
+      },
+      settings: { mode: "engine" },
+      launch: () => Promise.resolve(),
+    });
+    await store.startEngine();
+    store.newGame();
+
+    crashEngine(new Error("RuntimeError: unreachable"));
+
+    expect(store.state.engine).toBe("failed");
+    expect(store.state.status).toBe("error");
+    expect(store.state.errorMessage).toBe("エンジンを起動できませんでした");
+
+    await store.retryEngine();
+    expect(store.state.engine).toBe("ready");
+    expect(store.state.status).toBe("playerTurn");
+  });
+
+  it("asks the relaunched engine again for the move it was thinking about", async () => {
+    let searches = 0;
+    let crashEngine: (error: Error) => void = () => {};
+    const store = await loadStore({
+      captureCrash: (crash) => {
+        crashEngine = crash;
+      },
+      settings: { mode: "engine" },
+      launch: () => Promise.resolve(),
+      search: () => {
+        searches++;
+        return new Promise<string>(() => {});
+      },
+    });
+    await store.startEngine();
+    store.newGame();
+    store.selectSquare({ file: 7, rank: 7 });
+    store.selectSquare({ file: 7, rank: 6 });
+    expect(store.state.status).toBe("thinking");
+
+    crashEngine(new Error("RuntimeError: unreachable"));
+    expect(store.state.status).toBe("error");
+
+    await store.retryEngine();
+    expect(store.state.status).toBe("thinking");
+    expect(searches).toBe(2);
+  });
+
+  it("keeps the crash's message when the pending search fails too", async () => {
+    let failSearch: (error: Error) => void = () => {};
+    let crashEngine: (error: Error) => void = () => {};
+    const store = await loadStore({
+      captureCrash: (crash) => {
+        crashEngine = crash;
+      },
+      settings: { mode: "engine" },
+      launch: () => Promise.resolve(),
+      search: () =>
+        new Promise<string>((_, reject) => {
+          failSearch = reject;
+        }),
+    });
+    await store.startEngine();
+    store.newGame();
+    store.selectSquare({ file: 7, rank: 7 });
+    store.selectSquare({ file: 7, rank: 6 });
+
+    crashEngine(new Error("RuntimeError: unreachable"));
+    failSearch(new Error("RuntimeError: unreachable"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(store.state.errorMessage).toBe("エンジンを起動できませんでした");
+  });
+
+  it("closes a pending promotion choice so no move reaches the dead engine", async () => {
+    let crashEngine: (error: Error) => void = () => {};
+    const store = await loadStore({
+      captureCrash: (crash) => {
+        crashEngine = crash;
+      },
+      settings: { mode: "engine" },
+      usiMoves: BISHOP_EXCHANGE_READY,
+      launch: () => Promise.resolve(),
+    });
+    await store.startEngine();
+    store.selectSquare({ file: 8, rank: 8 });
+    store.selectSquare({ file: 2, rank: 2 });
+    expect(store.state.pendingPromotion).not.toBeNull();
+
+    crashEngine(new Error("RuntimeError: unreachable"));
+
+    expect(store.state.pendingPromotion).toBeNull();
+    expect(store.state.selection).toBeNull();
+    expect(store.state.legalTargets).toEqual([]);
+  });
+
+  it("leaves a face-to-face game playable", async () => {
+    let crashEngine: (error: Error) => void = () => {};
+    const store = await loadStore({
+      captureCrash: (crash) => {
+        crashEngine = crash;
+      },
+      settings: { mode: "human" },
+      launch: () => Promise.resolve(),
+    });
+    await store.startEngine();
+    store.newGame();
+
+    crashEngine(new Error("RuntimeError: unreachable"));
+
+    expect(store.state.engine).toBe("failed");
+    expect(store.state.status).toBe("playerTurn");
   });
 });
 

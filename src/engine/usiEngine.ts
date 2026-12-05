@@ -4,6 +4,11 @@ import type { MainToWorkerMessage, WorkerToMainMessage } from "./messages";
 const SEARCH_TIMEOUT_MS = 30_000;
 const LAUNCH_TIMEOUT_MS = 30_000;
 
+export interface UsiEngineOptions {
+  /** Called when the worker fails after a successful launch; it is stopped. */
+  onCrash?: (error: Error) => void;
+}
+
 export class UsiEngine {
   private worker: Worker | null = null;
   private readonly bestmoveListeners = new Set<(line: string) => void>();
@@ -17,6 +22,12 @@ export class UsiEngine {
   // carries no per-search tag, so a later, unrelated search's listener would
   // otherwise resolve with a stale move).
   private pendingStaleBestmoves = 0;
+
+  private readonly onCrash: ((error: Error) => void) | undefined;
+
+  constructor(options: UsiEngineOptions = {}) {
+    this.onCrash = options.onCrash;
+  }
 
   /** Starts a fresh worker; a failed one is terminated so launch can be retried. */
   launch(): Promise<void> {
@@ -32,17 +43,22 @@ export class UsiEngine {
       let usiokReceived = false;
       let launched = false;
 
-      // Only a launch still in progress is torn down; errors after readyok
-      // leave the running worker alone and fail the pending searches.
+      // The worker only reports errors itself while it launches, so an error
+      // after readyok is a crash: the worker is stopped either way, and a
+      // crash also fails the pending searches and is reported.
       const fail = (error: Error) => {
-        if (launched) {
-          for (const listener of this.searchFailureListeners) listener(error);
-          return;
-        }
         clearTimeout(timeout);
         worker.terminate();
-        if (this.worker === worker) this.worker = null;
-        reject(error);
+        if (!launched) {
+          if (this.worker === worker) this.worker = null;
+          reject(error);
+          return;
+        }
+        // A replaced worker's crash concerns no current search.
+        if (this.worker !== worker) return;
+        this.worker = null;
+        for (const listener of this.searchFailureListeners) listener(error);
+        this.onCrash?.(error);
       };
 
       const timeout = setTimeout(() => {
