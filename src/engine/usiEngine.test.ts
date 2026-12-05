@@ -135,17 +135,51 @@ describe("UsiEngine relaunch", () => {
     expect(answer).toBe("7g7f");
   });
 
-  it("keeps a launched worker when it later reports an error", async () => {
-    const engine = new UsiEngine();
+  it("stops a worker that crashes after launch and reports the crash", async () => {
+    const onCrash = vi.fn();
+    const engine = new UsiEngine({ onCrash });
     await engine.launch();
     const worker = lastWorker;
     if (!worker) throw new Error("worker was not created");
 
-    worker.emit({ type: "error", message: "late" });
+    worker.onerror?.({ message: "RuntimeError: unreachable" } as ErrorEvent);
     engine.newGame();
 
-    expect(worker.terminate).not.toHaveBeenCalled();
-    expect(worker.postMessage).toHaveBeenCalledWith({
+    expect(worker.terminate).toHaveBeenCalled();
+    expect(onCrash).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "RuntimeError: unreachable" }),
+    );
+    expect(worker.postMessage).not.toHaveBeenCalledWith({
+      type: "send",
+      line: "usinewgame",
+    });
+  });
+
+  it("does not report a failed launch as a crash", async () => {
+    vi.stubGlobal(
+      "Worker",
+      vi.fn(function FailingWorkerConstructor() {
+        lastWorker = new FailingWorker();
+        return lastWorker;
+      }),
+    );
+    const onCrash = vi.fn();
+    const engine = new UsiEngine({ onCrash });
+
+    await expect(engine.launch()).rejects.toThrow("boom");
+
+    expect(onCrash).not.toHaveBeenCalled();
+  });
+
+  it("starts a working engine when launched again after a crash", async () => {
+    const engine = new UsiEngine();
+    await engine.launch();
+    lastWorker?.onerror?.({ message: "crashed" } as ErrorEvent);
+
+    await engine.launch();
+    engine.newGame();
+
+    expect(lastWorker?.postMessage).toHaveBeenCalledWith({
       type: "send",
       line: "usinewgame",
     });

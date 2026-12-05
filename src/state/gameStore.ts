@@ -170,7 +170,7 @@ function resumedGameStatus(
 }
 
 function createGameStore() {
-  const engine = new UsiEngine();
+  const engine = new UsiEngine({ onCrash: handleEngineCrash });
   let generation = 0;
   let pendingSearch: AbortController | null = null;
 
@@ -551,7 +551,28 @@ function createGameStore() {
     setState({ status: "playerTurn" });
   }
 
-  /** Relaunches the engine after a failed launch. */
+  // A crashed engine is handled like a failed launch, so 再試行 relaunches it.
+  // An engine game still being played is blocked; the pending search, if
+  // any, is dropped so its rejection can't replace this message, and
+  // startEngine asks the relaunched engine for that move again.
+  function handleEngineCrash(error: Error): void {
+    console.error("Engine crashed:", error);
+    cancelPendingSearch();
+    generation++;
+    setState({ engine: "failed" });
+    if (state.settings.mode === "engine" && !isGameOver(state.status)) {
+      // An open promotion choice would still play a move.
+      setState({
+        selection: null,
+        legalTargets: [],
+        pendingPromotion: null,
+        status: "error",
+        errorMessage: ENGINE_LAUNCH_FAILED_MESSAGE,
+      });
+    }
+  }
+
+  /** Relaunches the engine after a failed launch or a crash. */
   async function retryEngine(): Promise<void> {
     if (state.engine !== "failed") return;
     // An engine game the failure blocked waits for the new launch instead.
