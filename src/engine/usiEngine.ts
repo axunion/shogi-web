@@ -7,6 +7,9 @@ const LAUNCH_TIMEOUT_MS = 30_000;
 export class UsiEngine {
   private worker: Worker | null = null;
   private readonly bestmoveListeners = new Set<(line: string) => void>();
+  // Pending searches, failed at once when the running worker errors instead
+  // of waiting out the search timeout.
+  private readonly searchFailureListeners = new Set<(error: Error) => void>();
   // Incremented when a search is aborted before its bestmove arrives: the
   // engine still replies to "stop" with a bestmove for the aborted search,
   // and that line must be swallowed here rather than dispatched to whatever
@@ -15,7 +18,10 @@ export class UsiEngine {
   // otherwise resolve with a stale move).
   private pendingStaleBestmoves = 0;
 
+  /** Starts a fresh worker; a failed one is terminated so launch can be retried. */
   launch(): Promise<void> {
+    this.worker?.terminate();
+    this.pendingStaleBestmoves = 0;
     return new Promise((resolve, reject) => {
       const worker = new Worker(
         new URL("./engine.worker.ts", import.meta.url),
@@ -24,14 +30,27 @@ export class UsiEngine {
       this.worker = worker;
 
       let usiokReceived = false;
+      let launched = false;
+
+      // Only a launch still in progress is torn down; errors after readyok
+      // leave the running worker alone and fail the pending searches.
+      const fail = (error: Error) => {
+        if (launched) {
+          for (const listener of this.searchFailureListeners) listener(error);
+          return;
+        }
+        clearTimeout(timeout);
+        worker.terminate();
+        if (this.worker === worker) this.worker = null;
+        reject(error);
+      };
 
       const timeout = setTimeout(() => {
-        reject(new Error("Engine launch timed out"));
+        fail(new Error("Engine launch timed out"));
       }, LAUNCH_TIMEOUT_MS);
 
       worker.onerror = (event: ErrorEvent) => {
-        clearTimeout(timeout);
-        reject(new Error(event.message));
+        fail(new Error(event.message));
       };
 
       worker.onmessage = (event: MessageEvent<WorkerToMainMessage>) => {
@@ -41,8 +60,7 @@ export class UsiEngine {
           return;
         }
         if (message.type === "error") {
-          clearTimeout(timeout);
-          reject(new Error(message.message));
+          fail(new Error(message.message));
           return;
         }
 
@@ -60,6 +78,7 @@ export class UsiEngine {
           usiokReceived = true;
           this.send("isready");
         } else if (usiokReceived && message.line === "readyok") {
+          launched = true;
           clearTimeout(timeout);
           resolve();
         }
@@ -89,6 +108,7 @@ export class UsiEngine {
    * halts instead of burning CPU in the background. The engine still replies
    * to "stop" with a bestmove for the aborted search; `pendingStaleBestmoves`
    * ensures that reply is swallowed instead of resolving a later search.
+   * A worker error after launch fails the search at once.
    */
   search(
     usiPosition: string,
@@ -104,6 +124,7 @@ export class UsiEngine {
       const cleanup = () => {
         clearTimeout(timeout);
         this.bestmoveListeners.delete(listener);
+        this.searchFailureListeners.delete(onFailure);
         signal?.removeEventListener("abort", onAbort);
       };
 
@@ -115,8 +136,13 @@ export class UsiEngine {
       const listener = (line: string) => {
         if (!line.startsWith("bestmove")) return;
         cleanup();
-        const [, move] = line.split(" ");
+        const [, move = ""] = line.split(" ");
         resolve(move);
+      };
+
+      const onFailure = (error: Error) => {
+        cleanup();
+        reject(error);
       };
 
       const onAbort = () => {
@@ -127,6 +153,7 @@ export class UsiEngine {
       };
 
       this.bestmoveListeners.add(listener);
+      this.searchFailureListeners.add(onFailure);
       signal?.addEventListener("abort", onAbort);
 
       this.send(usiPosition);

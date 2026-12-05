@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { generateLegalMoves } from "./moves";
 import { parseSfen } from "./sfen";
-import type { Move, Square } from "./types";
+import type { Move, PieceType, Square } from "./types";
 
 function targets(moves: Move[]): Square[] {
   return moves.map((move) => move.to);
+}
+
+function dropTargets(sfen: string, piece: PieceType): Square[] {
+  return targets(generateLegalMoves(parseSfen(sfen), piece));
 }
 
 function hasTarget(moves: Move[], square: Square, promote?: boolean): boolean {
@@ -175,6 +179,50 @@ describe("drop restrictions", () => {
     expect(
       knightDrops.some((move) => move.to.rank === 1 || move.to.rank === 2),
     ).toBe(false);
+  });
+});
+
+describe("pawn-drop mate (uchifuzume)", () => {
+  it("rejects a pawn drop that checkmates", () => {
+    // The pawn on 1二 is guarded by the gold; the rook covers 2一 and 2二.
+    expect(dropTargets("8k/9/8G/9/9/9/9/9/K6R1 b P 1", "P")).not.toContainEqual(
+      { file: 1, rank: 2 },
+    );
+  });
+
+  it("rejects a white pawn drop that checkmates", () => {
+    // Mirror of the case above: the pawn on 9八 is guarded by the gold on 9七.
+    expect(dropTargets("1r6k/9/9/9/9/9/g8/9/K8 w p 1", "P")).not.toContainEqual(
+      { file: 9, rank: 8 },
+    );
+  });
+
+  it("rejects it even when the only piece that could capture the pawn is pinned", () => {
+    // The silver on 2一 is pinned to its king by the rook on 9一.
+    expect(dropTargets("R6sk/9/8G/9/9/9/9/9/K8 b P 1", "P")).not.toContainEqual(
+      { file: 1, rank: 2 },
+    );
+  });
+
+  it("allows a pawn drop check the king can escape", () => {
+    expect(dropTargets("8k/9/8G/9/9/9/9/9/K8 b P 1", "P")).toContainEqual({
+      file: 1,
+      rank: 2,
+    });
+  });
+
+  it("allows a pawn drop check when a defender can capture the pawn", () => {
+    expect(dropTargets("7sk/9/8G/9/9/9/9/9/K6R1 b P 1", "P")).toContainEqual({
+      file: 1,
+      rank: 2,
+    });
+  });
+
+  it("allows a checkmating drop of any other piece", () => {
+    expect(dropTargets("8k/9/8G/9/9/9/9/9/K6R1 b G 1", "G")).toContainEqual({
+      file: 1,
+      rank: 2,
+    });
   });
 });
 

@@ -19,7 +19,7 @@ function pieceAt(board: Board, square: Square): Piece | null {
   return board[squareIndex(square.file, square.rank)];
 }
 
-function squareFromIndex(index: number): Square {
+export function squareFromIndex(index: number): Square {
   return {
     file: BOARD_SIZE - (index % BOARD_SIZE),
     rank: Math.floor(index / BOARD_SIZE) + 1,
@@ -307,7 +307,37 @@ function generateLegalDrops(position: Position, pieceType: PieceType): Move[] {
     }
   }
 
-  return moves.filter((move) => !wouldExposeKing(position.board, move, color));
+  return moves.filter(
+    (move) =>
+      !wouldExposeKing(position.board, move, color) &&
+      !(pieceType === "P" && isPawnDropMate(position, move)),
+  );
+}
+
+// Uchifuzume: a pawn drop may give check but not checkmate. Only a pawn
+// dropped right in front of the enemy king gives check, and no drop can
+// answer an adjacent check, so every reply drop fails wouldExposeKing — which
+// generateLegalDrops evaluates first — and the hasAnyLegalMoves call below
+// never recurses back into this check.
+function isPawnDropMate(position: Position, move: Move): boolean {
+  const color = position.sideToMove;
+  const opponent = color === "black" ? "white" : "black";
+  const checked: Square = {
+    file: move.to.file,
+    rank: move.to.rank + forwardSign(color),
+  };
+  if (!inBounds(checked)) return false;
+  const target = pieceAt(position.board, checked);
+  if (target?.type !== "K" || target.color !== opponent) return false;
+
+  const hand = { ...position.hands[color] };
+  hand.P = (hand.P ?? 0) - 1;
+  return !hasAnyLegalMoves({
+    board: applyMoveToBoardOnly(position.board, move, color),
+    hands: { ...position.hands, [color]: hand },
+    sideToMove: opponent,
+    moveNumber: position.moveNumber + 1,
+  });
 }
 
 export function generateLegalMoves(

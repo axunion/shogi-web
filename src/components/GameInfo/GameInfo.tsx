@@ -27,6 +27,11 @@ const STATUS_LABEL: Record<GameStatus, string> = {
   whiteMated: "先手の勝ちです（詰み）",
   blackResigned: "後手の勝ちです（先手が投了しました）",
   whiteResigned: "先手の勝ちです（後手が投了しました）",
+  repetitionDraw: "引き分けです（千日手）",
+  playerPerpetualCheck: "あなたの負けです（連続王手の千日手）",
+  enginePerpetualCheck: "あなたの勝ちです（連続王手の千日手）",
+  blackPerpetualCheck: "後手の勝ちです（連続王手の千日手）",
+  whitePerpetualCheck: "先手の勝ちです（連続王手の千日手）",
   error: "エラーが発生しました",
 };
 

@@ -24,6 +24,11 @@ const RESULT_LABEL: Partial<Record<GameStatus, string>> = {
   whiteMated: "先手の勝ちです",
   blackResigned: "後手の勝ちです",
   whiteResigned: "先手の勝ちです",
+  repetitionDraw: "引き分けです",
+  playerPerpetualCheck: "あなたの負けです",
+  enginePerpetualCheck: "あなたの勝ちです",
+  blackPerpetualCheck: "後手の勝ちです",
+  whitePerpetualCheck: "先手の勝ちです",
 };
 
 const RESULT_REASON: Partial<Record<GameStatus, string>> = {
@@ -35,20 +40,34 @@ const RESULT_REASON: Partial<Record<GameStatus, string>> = {
   whiteMated: "詰みです",
   blackResigned: "先手が投了しました",
   whiteResigned: "後手が投了しました",
+  repetitionDraw: "千日手です",
+  playerPerpetualCheck: "連続王手の千日手です",
+  enginePerpetualCheck: "エンジンの連続王手の千日手です",
+  blackPerpetualCheck: "先手の連続王手の千日手です",
+  whitePerpetualCheck: "後手の連続王手の千日手です",
 };
 
-type Outcome = "win" | "lose" | "neutral";
+type Outcome = "win" | "lose" | "draw" | "neutral";
 
-// Face-to-face games have no "you", so they get the neutral stamp.
+// Face-to-face games have no "you", so they get the neutral stamp; a draw
+// gets 分 (as in 引き分け) in the neutral color in either mode.
 const OUTCOME: Partial<Record<GameStatus, Outcome>> = {
   engineResigned: "win",
   engineMated: "win",
   playerMated: "lose",
   playerResigned: "lose",
   engineDeclaredWin: "lose",
+  repetitionDraw: "draw",
+  playerPerpetualCheck: "lose",
+  enginePerpetualCheck: "win",
 };
 
-const STAMP: Record<Outcome, string> = { win: "勝", lose: "負", neutral: "終" };
+const STAMP: Record<Outcome, string> = {
+  win: "勝",
+  lose: "負",
+  draw: "分",
+  neutral: "終",
+};
 
 export function ResultOverlay(props: ResultOverlayProps) {
   const [open, setOpen] = createSignal(false);

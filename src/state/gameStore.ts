@@ -11,7 +11,9 @@ import {
   createInitialPosition,
   isInCheck,
 } from "../domain/position";
-import { moveToUsi, squareIndex, usiToMove } from "../domain/sfen";
+import { repetitionOutcome } from "../domain/repetition";
+import { parseLegalUsiMove } from "../domain/replay";
+import { moveToUsi, squareIndex } from "../domain/sfen";
 import type {
   Move,
   MoveRecord,
@@ -39,6 +41,8 @@ export type GameMode = "engine" | "human";
 export type EngineState = "booting" | "ready" | "failed";
 
 export const ENGINE_LAUNCH_FAILED_MESSAGE = "エンジンを起動できませんでした";
+const ILLEGAL_ENGINE_MOVE_MESSAGE = "エンジンが不正な手を返しました";
+const ENGINE_SEARCH_FAILED_MESSAGE = "エンジンが応答しませんでした";
 
 export type GameStatus =
   | "loading" // a resumed engine game waiting for the engine to boot
@@ -53,6 +57,11 @@ export type GameStatus =
   | "whiteMated" // human mode: white is checkmated
   | "blackResigned" // human mode: black resigned
   | "whiteResigned" // human mode: white resigned
+  | "repetitionDraw" // sennichite: the same position occurred four times
+  | "playerPerpetualCheck" // player loses: sennichite by perpetual check
+  | "enginePerpetualCheck" // player wins: the engine gave perpetual check
+  | "blackPerpetualCheck" // human mode: black gave perpetual check and loses
+  | "whitePerpetualCheck" // human mode: white gave perpetual check and loses
   | "error";
 
 const RESIGNED_STATUS: Record<ResignedBy, GameStatus> = {
@@ -73,7 +82,12 @@ export function isGameOver(status: GameStatus): boolean {
     status === "blackMated" ||
     status === "whiteMated" ||
     status === "blackResigned" ||
-    status === "whiteResigned"
+    status === "whiteResigned" ||
+    status === "repetitionDraw" ||
+    status === "playerPerpetualCheck" ||
+    status === "enginePerpetualCheck" ||
+    status === "blackPerpetualCheck" ||
+    status === "whitePerpetualCheck"
   );
 }
 
@@ -105,9 +119,9 @@ interface GameState {
   status: GameStatus;
   errorMessage: string | null;
   // Tracked apart from status so a game that doesn't need the engine (human
-  // mode) is playable while it's still booting. "failed" lasts for the rest
-  // of the session — the launch is never retried, so the title screen keeps
-  // warning even after an unrelated game clears the per-game errorMessage.
+  // mode) is playable while it's still booting. "failed" lasts until
+  // retryEngine succeeds, so the title screen keeps warning even after an
+  // unrelated game clears the per-game errorMessage.
   engine: EngineState;
   settings: Settings;
 }
@@ -119,17 +133,40 @@ function matedStatus(position: Position, mode: GameMode): GameStatus {
   return position.sideToMove === "black" ? "playerMated" : "engineMated";
 }
 
-// A resumed game may already be over (resigned or mated). An ongoing engine
-// game waits in "loading" until startEngine's boot finishes; an ongoing human
-// game is playable straight away.
+/** How the game ended with `position` on the board, or null if play goes on. */
+function finishedStatus(
+  position: Position,
+  records: MoveRecord[],
+  mode: GameMode,
+): GameStatus | null {
+  if (!hasAnyLegalMoves(position)) return matedStatus(position, mode);
+  const repetition = repetitionOutcome(records, position);
+  if (!repetition) return null;
+  if (repetition.kind === "draw") return "repetitionDraw";
+  if (mode === "human") {
+    return repetition.loser === "black"
+      ? "blackPerpetualCheck"
+      : "whitePerpetualCheck";
+  }
+  return repetition.loser === "black"
+    ? "playerPerpetualCheck"
+    : "enginePerpetualCheck";
+}
+
+// A resumed game may already be over (resigned, mated, or repeated). An
+// ongoing engine game waits in "loading" until startEngine's boot finishes;
+// an ongoing human game is playable straight away.
 function resumedGameStatus(
   position: Position,
+  records: MoveRecord[],
   mode: GameMode,
   resignedBy: ResignedBy | undefined,
 ): GameStatus {
   if (resignedBy) return RESIGNED_STATUS[resignedBy];
-  if (!hasAnyLegalMoves(position)) return matedStatus(position, mode);
-  return mode === "engine" ? "loading" : "playerTurn";
+  return (
+    finishedStatus(position, records, mode) ??
+    (mode === "engine" ? "loading" : "playerTurn")
+  );
 }
 
 function createGameStore() {
@@ -156,6 +193,7 @@ function createGameStore() {
   const initialStatus: GameStatus = hasReplayedGame
     ? resumedGameStatus(
         initial.position,
+        initial.records,
         initial.settings.mode,
         savedGame?.resigned,
       )
@@ -239,7 +277,16 @@ function createGameStore() {
         return;
       }
 
-      const move = usiToMove(token);
+      // The engine's reply is checked like a player's move before it's played.
+      const move = parseLegalUsiMove(state.position, token);
+      if (!move) {
+        console.error("Engine returned an illegal move:", token);
+        setState({
+          status: "error",
+          errorMessage: ILLEGAL_ENGINE_MOVE_MESSAGE,
+        });
+        return;
+      }
       const positionBefore = state.position;
       const position = applyMove(positionBefore, move);
       const record: MoveRecord = { usi: token, move, positionBefore };
@@ -248,15 +295,20 @@ function createGameStore() {
         position,
         records,
         lastMove: lastMoveOf(move),
-        status: hasAnyLegalMoves(position) ? "playerTurn" : "playerMated",
+        status:
+          finishedStatus(position, records, state.settings.mode) ??
+          "playerTurn",
       });
       saveGame(records.map((r) => r.usi));
     } catch (error) {
       if (pendingSearch === controller) pendingSearch = null;
       if (generation !== startGeneration) return;
+      // Like a launch failure, the cause goes to the console and the player
+      // sees a fixed Japanese message.
+      console.error("Engine search failed:", error);
       setState({
         status: "error",
-        errorMessage: error instanceof Error ? error.message : String(error),
+        errorMessage: ENGINE_SEARCH_FAILED_MESSAGE,
       });
     }
   }
@@ -268,7 +320,8 @@ function createGameStore() {
     const records = [...state.records, record];
     saveGame(records.map((r) => r.usi));
 
-    if (!hasAnyLegalMoves(position)) {
+    const finished = finishedStatus(position, records, state.settings.mode);
+    if (finished) {
       setState({
         position,
         records,
@@ -276,7 +329,7 @@ function createGameStore() {
         selection: null,
         legalTargets: [],
         pendingPromotion: null,
-        status: matedStatus(position, state.settings.mode),
+        status: finished,
       });
       return;
     }
@@ -380,11 +433,13 @@ function createGameStore() {
       engine.configure(difficultyLevelById(state.settings.difficultyLevel));
       engine.newGame();
     }
-    // An engine game started while the engine is still booting waits in
-    // "loading" so startEngine picks it up once the boot settles, instead of
-    // letting a move reach an engine that can't answer.
-    const awaitingEngine =
-      state.settings.mode === "engine" && state.engine === "booting";
+    // An engine game waits in "loading" while the engine boots, so
+    // startEngine picks it up once the boot settles, and is blocked while the
+    // launch has failed, so retryEngine can resume it; otherwise a move would
+    // reach an engine that can't answer.
+    const engineGame = state.settings.mode === "engine";
+    const awaitingEngine = engineGame && state.engine === "booting";
+    const engineFailed = engineGame && state.engine === "failed";
     setState({
       position: createInitialPosition(),
       records: [],
@@ -392,8 +447,12 @@ function createGameStore() {
       selection: null,
       legalTargets: [],
       pendingPromotion: null,
-      status: awaitingEngine ? "loading" : "playerTurn",
-      errorMessage: null,
+      status: engineFailed
+        ? "error"
+        : awaitingEngine
+          ? "loading"
+          : "playerTurn",
+      errorMessage: engineFailed ? ENGINE_LAUNCH_FAILED_MESSAGE : null,
     });
     saveGame([]);
   }
@@ -422,9 +481,10 @@ function createGameStore() {
     cancelPendingSearch();
     generation++;
     const lastRecord = result.records[result.records.length - 1];
-    // Same boot wait as newGame().
-    const awaitingEngine =
-      state.settings.mode === "engine" && state.engine === "booting";
+    // Same engine gate as newGame().
+    const engineGame = state.settings.mode === "engine";
+    const awaitingEngine = engineGame && state.engine === "booting";
+    const engineFailed = engineGame && state.engine === "failed";
     setState({
       position: result.position,
       records: result.records,
@@ -432,8 +492,12 @@ function createGameStore() {
       selection: null,
       legalTargets: [],
       pendingPromotion: null,
-      status: awaitingEngine ? "loading" : "playerTurn",
-      errorMessage: null,
+      status: engineFailed
+        ? "error"
+        : awaitingEngine
+          ? "loading"
+          : "playerTurn",
+      errorMessage: engineFailed ? ENGINE_LAUNCH_FAILED_MESSAGE : null,
     });
     saveGame(result.records.map((r) => r.usi));
   }
@@ -445,8 +509,8 @@ function createGameStore() {
 
   async function startEngine(): Promise<void> {
     // The engine is always launched (mode may switch to "engine" later in
-    // the session, and that switch never retries a launch). A launch failure
-    // only blocks the current game if that game is waiting on the engine.
+    // the session). A launch failure only blocks the current game if that
+    // game is waiting on the engine.
     let launchError: unknown = null;
     try {
       await engine.launch();
@@ -487,6 +551,20 @@ function createGameStore() {
     setState({ status: "playerTurn" });
   }
 
+  /** Relaunches the engine after a failed launch. */
+  async function retryEngine(): Promise<void> {
+    if (state.engine !== "failed") return;
+    // An engine game the failure blocked waits for the new launch instead.
+    if (
+      state.status === "error" &&
+      state.errorMessage === ENGINE_LAUNCH_FAILED_MESSAGE
+    ) {
+      setState({ status: "loading", errorMessage: null });
+    }
+    setState({ engine: "booting" });
+    await startEngine();
+  }
+
   return {
     state,
     // Whether a saved game (possibly with zero moves) was restored, so App can
@@ -495,6 +573,7 @@ function createGameStore() {
     usiMoves,
     checkedKingSquare,
     startEngine,
+    retryEngine,
     selectSquare,
     selectHandPiece,
     confirmPromotion,
