@@ -7,6 +7,9 @@ const LAUNCH_TIMEOUT_MS = 30_000;
 export class UsiEngine {
   private worker: Worker | null = null;
   private readonly bestmoveListeners = new Set<(line: string) => void>();
+  // Pending searches, failed at once when the running worker errors instead
+  // of waiting out the search timeout.
+  private readonly searchFailureListeners = new Set<(error: Error) => void>();
   // Incremented when a search is aborted before its bestmove arrives: the
   // engine still replies to "stop" with a bestmove for the aborted search,
   // and that line must be swallowed here rather than dispatched to whatever
@@ -30,9 +33,12 @@ export class UsiEngine {
       let launched = false;
 
       // Only a launch still in progress is torn down; errors after readyok
-      // leave the running worker alone.
+      // leave the running worker alone and fail the pending searches.
       const fail = (error: Error) => {
-        if (launched) return;
+        if (launched) {
+          for (const listener of this.searchFailureListeners) listener(error);
+          return;
+        }
         clearTimeout(timeout);
         worker.terminate();
         if (this.worker === worker) this.worker = null;
@@ -102,6 +108,7 @@ export class UsiEngine {
    * halts instead of burning CPU in the background. The engine still replies
    * to "stop" with a bestmove for the aborted search; `pendingStaleBestmoves`
    * ensures that reply is swallowed instead of resolving a later search.
+   * A worker error after launch fails the search at once.
    */
   search(
     usiPosition: string,
@@ -117,6 +124,7 @@ export class UsiEngine {
       const cleanup = () => {
         clearTimeout(timeout);
         this.bestmoveListeners.delete(listener);
+        this.searchFailureListeners.delete(onFailure);
         signal?.removeEventListener("abort", onAbort);
       };
 
@@ -132,6 +140,11 @@ export class UsiEngine {
         resolve(move);
       };
 
+      const onFailure = (error: Error) => {
+        cleanup();
+        reject(error);
+      };
+
       const onAbort = () => {
         cleanup();
         this.pendingStaleBestmoves++;
@@ -140,6 +153,7 @@ export class UsiEngine {
       };
 
       this.bestmoveListeners.add(listener);
+      this.searchFailureListeners.add(onFailure);
       signal?.addEventListener("abort", onAbort);
 
       this.send(usiPosition);

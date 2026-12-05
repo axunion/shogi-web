@@ -153,6 +153,28 @@ describe("UsiEngine relaunch", () => {
 });
 
 describe("UsiEngine.search", () => {
+  it("fails a pending search as soon as the worker reports an error", async () => {
+    const engine = new UsiEngine();
+    await engine.launch();
+    const answer = engine.search("position startpos", 100);
+
+    lastWorker?.emit({ type: "error", message: "crashed" });
+
+    await expect(answer).rejects.toThrow("crashed");
+  });
+
+  it("fails a pending search as soon as the worker crashes", async () => {
+    const engine = new UsiEngine();
+    await engine.launch();
+    const answer = engine.search("position startpos", 100);
+
+    lastWorker?.onerror?.({
+      message: "RuntimeError: unreachable",
+    } as ErrorEvent);
+
+    await expect(answer).rejects.toThrow("RuntimeError: unreachable");
+  });
+
   it("answers an empty move for a bestmove line without one", async () => {
     const engine = new UsiEngine();
     await engine.launch();
