@@ -77,9 +77,9 @@ test("still warns about a prior engine failure after playing a face-to-face game
   await expect(page.getByText(ENGINE_ERROR)).toBeVisible();
 });
 
-// Starting an AI game after a failed launch used to stall every move for the
-// 30s search timeout (found by play-testing), so the start is blocked until a
-// retry brings the engine up.
+// An AI game against an engine that failed to launch would stall every move
+// for the 30s search timeout, so the start is blocked until a retry brings the
+// engine up.
 test("blocks AI games after a failed launch until a retry succeeds", async ({
   page,
 }) => {
